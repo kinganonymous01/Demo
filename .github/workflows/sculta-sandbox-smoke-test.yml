@@ -34,13 +34,21 @@ jobs:
           request = urllib.request.Request('https://api.polyhaven.com/files/brick_wall_001', headers={'User-Agent': 'ScultaArchitectureResearch/0.1'})
           with urllib.request.urlopen(request, timeout=20) as response:
               files = json.load(response)
-          item = files['diff']['1k']['jpg']
+          print('Available map types:', list(files))
+          (p/'material-metadata.json').write_text(json.dumps(files, indent=2))
+          key = next(k for k in ['diff','diffuse','albedo','base_color','color'] if k in files)
+          resolutions = files[key]
+          resolution = next(k for k in ['1k','2k','4k'] if k in resolutions)
+          formats = resolutions[resolution]
+          fmt = next(k for k in ['jpg','png'] if k in formats)
+          item = formats[fmt]
           url = item['url']
           request = urllib.request.Request(url, headers={'User-Agent': 'ScultaArchitectureResearch/0.1'})
           with urllib.request.urlopen(request, timeout=30) as response:
               data = response.read()
-          assert data[:2] == b'\xff\xd8'
-          (p/'brick_diffuse.jpg').write_bytes(data)
+          assert data[:2] == b'\xff\xd8' or data[:8] == b'\x89PNG\r\n\x1a\n'
+          (p/('brick_diffuse.'+fmt)).write_bytes(data)
+          (p/'material-source.txt').write_text('Poly Haven - https://polyhaven.com/a/brick_wall_001\n'+url+'\n')
           print('Downloaded photographic material:', len(data), 'bytes')
           PY
       - uses: actions/upload-artifact@v4
