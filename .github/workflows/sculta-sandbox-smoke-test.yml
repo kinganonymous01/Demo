@@ -36,7 +36,7 @@ jobs:
               files = json.load(response)
           print('Available map types:', list(files))
           (p/'material-metadata.json').write_text(json.dumps(files, indent=2))
-          key = next(k for k in ['diff','diffuse','albedo','base_color','color'] if k in files)
+          key = next(k for k in ['Diffuse','diff','diffuse','albedo','base_color','color'] if k in files)
           resolutions = files[key]
           resolution = next(k for k in ['1k','2k','4k'] if k in resolutions)
           formats = resolutions[resolution]
