@@ -16,27 +16,33 @@ jobs:
       - name: Prepare real photographic materials
         run: |
           mkdir -p out/assets
-          python - <<'PY'
-          import urllib.request as u, json, pathlib, hashlib
+          python -m venv /tmp/sculta-assets
+          /tmp/sculta-assets/bin/pip -q install pillow
+          /tmp/sculta-assets/bin/python - <<'PY'
+          import urllib.request as u, json, pathlib, hashlib, io
+          from PIL import Image
           p=pathlib.Path('out/assets')
           def request(url):
               return u.urlopen(u.Request(url,headers={'User-Agent':'ScultaArchitectureResearch/0.1'}),timeout=45).read()
           records=[]
-          for name,asset in [('brick','brick_wall_003'),('stone','concrete_wall_008'),('paving','concrete_pavement_03')]:
+          for name,asset in [('brick','brick_wall_003'),('stone','concrete_wall_008'),('paving','concrete_pavement_03'),('asphalt','asphalt_02')]:
               files=json.loads(request('https://api.polyhaven.com/files/'+asset))
               keys={k.lower():k for k in files}
-              for label,opts in [('color',['diffuse','diff','albedo']),('normal',['nor_gl','normal_gl']),('rough',['rough','roughness'])]:
+              for label,opts in [('color',['diffuse','diff','albedo']),('normal',['nor_gl','normal_gl']),('rough',['rough','roughness']),('ao',['ao','ambient_occlusion'])]:
                   k=next((keys[x] for x in opts if x in keys),None)
                   if k is None:
+                      if label=='ao': continue
                       raise RuntimeError((asset,label,list(files)))
-                  variants=files[k]['2k' if name=='brick' and label in ('color','normal') else '1k']
+                  variants=files[k]['2k' if name=='brick' and label=='color' else '1k']
                   ext=next(x for x in ['jpg','png'] if x in variants)
                   url=variants[ext]['url']
                   data=request(url)
                   assert data.startswith(b'\xff\xd8') or data.startswith(b'\x89PNG')
-                  dest=p/(name+'_'+label+'.'+ext)
-                  dest.write_bytes(data)
-                  records.append(dict(file=dest.name,asset=asset,url=url,sha256=hashlib.sha256(data).hexdigest(),license='CC0'))
+                  dest=p/(name+'_'+label+'.webp')
+                  im=Image.open(io.BytesIO(data)).convert('RGB')
+                  if label in ('rough','ao'): im.thumbnail((512,512),Image.Resampling.LANCZOS)
+                  im.save(dest,'WEBP',quality=94 if label=='normal' else 87,method=5)
+                  records.append(dict(file=dest.name,asset=asset,url=url,source_sha256=hashlib.sha256(data).hexdigest(),sha256=hashlib.sha256(dest.read_bytes()).hexdigest(),license='CC0',derived='WebP conversion'))
                   print(dest,len(data))
           asset='kloofendal_48d_partly_cloudy'
           files=json.loads(request('https://api.polyhaven.com/files/'+asset))
@@ -132,7 +138,13 @@ jobs:
                               side(face,u+s*(b/2-.03),-.77,base+1.12,.06,1.34,.065,'metal')
                               for k in range(9):
                                   side(face,u+s*(b/2-.03),-.15-k*.15,base+.65,.032,.024,.91,'metal')
-              # cornice and parapet
+              # Projected masonry piers give the facade depth and believable structural rhythm
+              if i>0:
+                  for j in range(1,bays):
+                      side(face,-L/2+j*bw,-.065,base+H/2,.33,.13,H,'brick')
+              if i==0:
+                  side(face,0,-.05,base+H-.08,L+.05,.20,.16,'stone')
+          # cornice and parapet
               side(face,0,-.045,N*H+.34,L+.11,.48,.26,'stone')
               side(face,0,.14,N*H+.79,L,.28,.64,'brick')
               side(face,0,.10,N*H+1.13,L+.1,.40,.09,'stone')
@@ -140,6 +152,10 @@ jobs:
           for i in range(N+1): box('concrete',0,0,i*H+.26,W-.56,D-.56,.17)
           for face,bays in [(0,5),(1,5),(2,3),(3,3)]: facade(face,bays)
           box('roof',0,0,N*H+.40,W-.60,D-.60,.13)
+          # Detailed entrance surround: projecting stone portal and slim weather canopy
+          for s in [-1,1]: side(0,s*1.48,-.11,1.69,.24,.30,2.70,'stone')
+          side(0,0,-.13,3.06,3.20,.40,.24,'stone')
+          side(0,0,-.58,3.12,3.34,1.18,.12,'metal')
           # roof access / lift overrun with restrained metal coping
           box('stone',1.7,0,N*H+1.25,3.2,3.5,1.7)
           box('metal',1.7,0,N*H+2.13,3.34,3.64,.12)
@@ -150,7 +166,8 @@ jobs:
           out=['# Parametric architectural grammar: metres','units("m")']
           for i,((mat,w,d,h),positions) in enumerate(groups.items()):
               c=colors[mat]
-              out.append('_p%d = box(%s,%s,%s) | mat("%s", color=%s, roughness=0.7, metallic=0)'%(i,w,d,h,mat,c))
+              edge=' | bevel(all, %.4f)'%min(.012,min(w,d,h)*.10) if mat in ('stone','concrete','metal') and min(w,d,h)>.045 else ''
+              out.append('_p%d = box(%s,%s,%s)%s | mat("%s", color=%s, roughness=0.7, metallic=0)'%(i,w,d,h,edge,mat,c))
               for q in range(0,len(positions),300):
                   out.append('%s_%d_%d = inst(_p%d, at=%s, group="%s")'%(mat,i,q,i,positions[q:q+300],mat))
           (p/'building.sculta').write_text('\n'.join(out)+'\n')
@@ -201,7 +218,7 @@ jobs:
           const sky=loadHDR('sky.hdr'),roomA=loadHDR('room_a.hdr'),roomB=loadHDR('room_b.hdr');
           scene.environment=pmrem.fromEquirectangular(sky).texture;
           scene.environmentIntensity=1.05;
-          scene.background=sky;scene.backgroundIntensity=.82;scene.backgroundBlurriness=.025;
+          scene.background=sky;scene.backgroundIntensity=.83;scene.backgroundBlurriness=.002;
           const sun=new T.DirectionalLight(0xfff2e4,2.1);
           sun.position.set(-24,37,28);sun.target.position.set(0,6,0);
           sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
@@ -216,9 +233,9 @@ jobs:
             tex.colorSpace=kind==='color'?T.SRGBColorSpace:T.NoColorSpace;
             tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.anisotropy=4;return tex;
           };
-          for(const name of ['brick','stone','paving']){
-            const [map,normalMap,roughnessMap]=await Promise.all(['color','normal','rough'].map(k=>getTex(name,k)));
-            materials[name]=new T.MeshStandardMaterial({map,normalMap,roughnessMap,roughness:1,metalness:0,normalScale:new T.Vector2(.55,.55),color:0xffffff});
+          for(const name of ['brick','stone','paving','asphalt']){
+            const [map,normalMap,roughnessMap,aoMap]=await Promise.all(['color','normal','rough','ao'].map(k=>Object.keys(data).some(x=>x.startsWith(name+'_'+k+'.'))?getTex(name,k):Promise.resolve(null)));
+            materials[name]=new T.MeshStandardMaterial({map,normalMap,roughnessMap,aoMap,aoMapIntensity:.78,roughness:1,metalness:0,normalScale:new T.Vector2(.32,.32),color:0xffffff});
           }
           materials.concrete=materials.stone.clone();
           const standard=(color,roughness,metalness=0)=>new T.MeshStandardMaterial({color,roughness,metalness});
@@ -239,13 +256,13 @@ jobs:
               'vec3 tt=(sign(safe)-p)/safe;float t=min(tt.x,min(tt.y,tt.z));',
               'vec3 hit=normalize(p+safe*max(t,0.0));float rot=seed*6.2831853;hit.xz=mat2(cos(rot),-sin(rot),sin(rot),cos(rot))*hit.xz;',
               'vec3 room=seed<0.5?texture2D(roomA,eq(hit)).rgb:texture2D(roomB,eq(hit)).rgb;',
-              'room=room*0.33/(1.0+room*0.09);',
+              'room=room*0.16/(1.0+room*0.11);',
               'float variant=fract(seed*13.7);float edge=0.20+0.16*fract(seed*5.1);',
               'float curtain=(variant<0.22?step(pUV.x,0.92):variant<0.76?max(1.0-smoothstep(edge-0.025,edge,pUV.x),smoothstep(1.0-edge,1.0-edge+0.025,pUV.x)):0.0);',
-              'float fold=0.72+0.22*cos(pUV.x*115.0+seed*11.0)+0.05*cos(pUV.x*230.0);',
+              'float fold=0.78+0.16*cos(pUV.x*78.0+seed*11.0)+0.035*cos(pUV.x*156.0);',
               'vec3 fabric=mix(vec3(0.19,0.175,0.15),vec3(0.46,0.43,0.37),fract(seed*7.3))*fold;',
               'room=mix(room,fabric,curtain*0.95);',
-              'float fresnel=0.15+0.74*pow(1.0-clamp(abs(dot(N,V)),0.0,1.0),3.5);',
+              'float fresnel=0.24+0.69*pow(1.0-clamp(abs(dot(N,V)),0.0,1.0),3.0);',
               'vec3 col=mix(room*vec3(0.83,0.90,0.91),refl*vec3(0.82,0.91,0.97),fresnel);',
               'col*=0.96+0.04*sin(pUV.y*3.14159);',
               'gl_FragColor=vec4(col,1.0);',
@@ -263,6 +280,7 @@ jobs:
             if(!o.isMesh)return;
             const key=o.material.name;
             if(!materials[key])throw Error('Unknown material '+key);
+            if(['interior','curtain','blind','dark'].includes(key))return;
             let g=o.geometry.clone();
             if(g.index)g=g.toNonIndexed();
             g.applyMatrix4(o.matrixWorld);
@@ -271,7 +289,7 @@ jobs:
             const uv=new Float32Array(pos.count*2),pane=new Float32Array(pos.count*2),seed=new Float32Array(pos.count);
             g.computeBoundingBox();const bb=g.boundingBox,sz=bb.getSize(new T.Vector3());
             const paneRandom=Math.abs(Math.sin(bb.min.x*47.213+bb.min.y*19.337+bb.min.z*37.911)*14378.545)%1;
-            const tile=key==='brick'?4:key==='stone'||key==='concrete'?2.3:2;
+            const tile=key==='brick'?2.7:key==='stone'||key==='concrete'?2.3:2;
             for(let i=0;i<pos.count;i++){
               vec.fromBufferAttribute(pos,i);n.fromBufferAttribute(norm,i);
               if(key==='glass'){const xx=sz.x>sz.z?(vec.x-bb.min.x)/Math.max(sz.x,.001):(vec.z-bb.min.z)/Math.max(sz.z,.001);pane[i*2]=xx;pane[i*2+1]=(vec.y-bb.min.y)/Math.max(sz.y,.001);seed[i]=paneRandom;}
@@ -292,13 +310,13 @@ jobs:
             geos.forEach(g=>g.dispose());
           }
           scene.add(group);
-          const ground=new T.Mesh(new T.PlaneGeometry(180,180),new T.MeshStandardMaterial({color:0xa5a39e,roughness:.94}));
+          const ground=new T.Mesh(new T.PlaneGeometry(180,180),materials.asphalt);
           ground.geometry.attributes.uv.array.forEach((v,i,a)=>a[i]=v*90);
           ground.rotation.x=-Math.PI/2;ground.position.y=bbox.min.y-.02;ground.receiveShadow=true;scene.add(ground);
           const pathMesh=new T.Mesh(new T.PlaneGeometry(24,17),materials.paving);pathMesh.geometry.attributes.uv.array.forEach((v,i,a)=>a[i]=v*(i%2?8.5:12));pathMesh.rotation.x=-Math.PI/2;pathMesh.position.y=bbox.min.y-.01;pathMesh.receiveShadow=true;scene.add(pathMesh);
           const center=bbox.getCenter(new T.Vector3());
           controls.target.copy(center);controls.target.y-=1.0;
-          const views={street:[22,5.4,32],detail:[-5,6.2,13],rear:[-23,9,-29]};
+          const views={street:[22,3.7,33],detail:[-5,6.2,13],rear:[-23,8,-29]};
           function render(){renderer.render(scene,cam);}
           function setView(name){const v=views[name];cam.position.set(v[0],v[1],v[2]);controls.target.set(0,name==='detail'?6.4:7.7,0);controls.update();render();}
           controls.addEventListener('change',render);
@@ -329,8 +347,8 @@ jobs:
           (async()=>{
             const browser=await chromium.launch({headless:true,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
             const page=await browser.newPage({viewport:{width:1440,height:1000}});
-            const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.log('PAGE ERROR',e.message)});page.on('console',m=>{if(m.type()==='error')console.log(m.text())});
-            await page.goto('file://'+process.cwd()+'/out/viewer.html');
+            const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.log('PAGE ERROR',e.message)});page.on('console',m=>{if(m.type()==='error'){errors.push(m.text());console.log(m.text())}});
+            const start=Date.now();await page.goto('file://'+process.cwd()+'/out/viewer.html');
             await page.waitForFunction(()=>window.ready===true,{},{timeout:60000});
             for(const name of ['street','detail','rear']){
               await page.evaluate(n=>window.setView(n),name);
@@ -338,6 +356,7 @@ jobs:
               await page.screenshot({path:'out/'+name+'.png'});
             }
             const stats=await page.evaluate(()=>window.sceneStats());
+            stats.browserWallTimeMs=Date.now()-start;
             fs.writeFileSync('out/browser-test.json',JSON.stringify({stats,errors},null,2));
             console.log(stats,errors);
             await browser.close();if(errors.length)process.exit(1);
@@ -347,6 +366,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rowan-court-prototype
+          name: rowan-court-refined
           path: out/
           retention-days: 7
