@@ -22,14 +22,14 @@ jobs:
           def request(url):
               return u.urlopen(u.Request(url,headers={'User-Agent':'ScultaArchitectureResearch/0.1'}),timeout=45).read()
           records=[]
-          for name,asset in [('brick','red_bricks_04'),('stone','concrete_wall_008'),('paving','concrete_pavement_03')]:
+          for name,asset in [('brick','brick_wall_003'),('stone','concrete_wall_008'),('paving','concrete_pavement_03')]:
               files=json.loads(request('https://api.polyhaven.com/files/'+asset))
               keys={k.lower():k for k in files}
               for label,opts in [('color',['diffuse','diff','albedo']),('normal',['nor_gl','normal_gl']),('rough',['rough','roughness'])]:
                   k=next((keys[x] for x in opts if x in keys),None)
                   if k is None:
                       raise RuntimeError((asset,label,list(files)))
-                  variants=files[k]['1k']
+                  variants=files[k]['2k' if name=='brick' and label in ('color','normal') else '1k']
                   ext=next(x for x in ['jpg','png'] if x in variants)
                   url=variants[ext]['url']
                   data=request(url)
@@ -45,6 +45,13 @@ jobs:
           assert data.startswith(b'#?RADIANCE') or data.startswith(b'#?RGBE')
           (p/'sky.hdr').write_bytes(data)
           records.append(dict(file='sky.hdr',asset=asset,url=item['url'],sha256=hashlib.sha256(data).hexdigest(),license='CC0'))
+          for asset,dest in [('lebombo','room_a.hdr'),('lythwood_lounge','room_b.hdr')]:
+              files=json.loads(request('https://api.polyhaven.com/files/'+asset))
+              item=files['hdri']['1k']['hdr']
+              data=request(item['url'])
+              assert data.startswith(b'#?RADIANCE') or data.startswith(b'#?RGBE')
+              (p/dest).write_bytes(data)
+              records.append(dict(file=dest,asset=asset,url=item['url'],sha256=hashlib.sha256(data).hexdigest(),license='CC0'))
           (pathlib.Path('out')/'asset-sources.json').write_text(json.dumps(records,indent=2))
           PY
       - name: Generate architectural grammar and strict geometry
@@ -186,12 +193,16 @@ jobs:
           controls.maxPolarAngle=Math.PI*.495;
           const texloader=new T.TextureLoader();
           const pmrem=new T.PMREMGenerator(renderer);
-          const hdr=new RGBELoader().parse(bytes(data['sky.hdr']));
-          const sky=new T.DataTexture(hdr.data,hdr.width,hdr.height,T.RGBAFormat,hdr.type);
-          sky.mapping=T.EquirectangularReflectionMapping;sky.colorSpace=T.LinearSRGBColorSpace;sky.flipY=true;sky.needsUpdate=true;
+          const loadHDR=name=>{
+            const hdr=new RGBELoader().parse(bytes(data[name]));
+            const t=new T.DataTexture(hdr.data,hdr.width,hdr.height,T.RGBAFormat,hdr.type);
+            t.mapping=T.EquirectangularReflectionMapping;t.colorSpace=T.LinearSRGBColorSpace;t.flipY=true;t.minFilter=T.LinearFilter;t.magFilter=T.LinearFilter;t.needsUpdate=true;return t;
+          };
+          const sky=loadHDR('sky.hdr'),roomA=loadHDR('room_a.hdr'),roomB=loadHDR('room_b.hdr');
           scene.environment=pmrem.fromEquirectangular(sky).texture;
-          scene.environmentIntensity=.85;
-          const sun=new T.DirectionalLight(0xfff1dc,2.35);
+          scene.environmentIntensity=1.05;
+          scene.background=sky;scene.backgroundIntensity=.82;scene.backgroundBlurriness=.025;
+          const sun=new T.DirectionalLight(0xfff2e4,2.1);
           sun.position.set(-24,37,28);sun.target.position.set(0,6,0);
           sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
           Object.assign(sun.shadow.camera,{left:-23,right:23,top:23,bottom:-23,near:1,far:100});
@@ -211,7 +222,38 @@ jobs:
           }
           materials.concrete=materials.stone.clone();
           const standard=(color,roughness,metalness=0)=>new T.MeshStandardMaterial({color,roughness,metalness});
-          Object.assign(materials,{metal:standard(0x323534,.37,.68),glass:new T.MeshStandardMaterial({color:0x80969c,metalness:.35,roughness:.12,transparent:true,opacity:.32,depthWrite:false,envMapIntensity:1.4}),interior:standard(0x63574a,.92),curtain:standard(0xc7c0b0,.95),blind:standard(0x77766e,.95),dark:standard(0x292b2a,.92),roof:standard(0x595c59,.9)});
+          Object.assign(materials,{metal:standard(0x323534,.37,.68),glass:new T.ShaderMaterial({
+            uniforms:{skyTex:{value:sky},roomA:{value:roomA},roomB:{value:roomB}},
+            vertexShader:'attribute vec2 paneUV; attribute float paneSeed; varying vec3 worldP; varying vec3 worldN; varying vec2 pUV; varying float seed; void main(){worldP=(modelMatrix*vec4(position,1.0)).xyz;worldN=normalize(mat3(modelMatrix)*normal);pUV=paneUV;seed=paneSeed;gl_Position=projectionMatrix*viewMatrix*vec4(worldP,1.0);}',
+            fragmentShader:[
+              'uniform sampler2D skyTex; uniform sampler2D roomA; uniform sampler2D roomB; varying vec3 worldP; varying vec3 worldN; varying vec2 pUV; varying float seed;',
+              'const float PI=3.14159265359;',
+              'vec2 eq(vec3 d){d=normalize(d);return vec2(atan(d.z,d.x)/(2.0*PI)+0.5,asin(clamp(d.y,-1.0,1.0))/PI+0.5);}',
+              'void main(){',
+              'vec3 N=normalize(worldN),V=normalize(cameraPosition-worldP);',
+              'vec3 R=reflect(-V,N);vec3 refl=texture2D(skyTex,eq(R)).rgb;',
+              'vec3 Tn=normalize(cross(vec3(0.0,1.0,0.0),N)+vec3(0.00001,0.0,0.0));',
+              'vec3 d=vec3(dot(-V,Tn)*0.7,-V.y*0.85,dot(-V,N)*0.48);',
+              'vec3 p=vec3(clamp(pUV*2.0-1.0,-0.999,0.999),0.999);',
+              'vec3 safe=sign(d)*max(abs(d),vec3(0.0001))+vec3(0.0000001);',
+              'vec3 tt=(sign(safe)-p)/safe;float t=min(tt.x,min(tt.y,tt.z));',
+              'vec3 hit=normalize(p+safe*max(t,0.0));float rot=seed*6.2831853;hit.xz=mat2(cos(rot),-sin(rot),sin(rot),cos(rot))*hit.xz;',
+              'vec3 room=seed<0.5?texture2D(roomA,eq(hit)).rgb:texture2D(roomB,eq(hit)).rgb;',
+              'room=room*0.33/(1.0+room*0.09);',
+              'float variant=fract(seed*13.7);float edge=0.20+0.16*fract(seed*5.1);',
+              'float curtain=(variant<0.22?step(pUV.x,0.92):variant<0.76?max(1.0-smoothstep(edge-0.025,edge,pUV.x),smoothstep(1.0-edge,1.0-edge+0.025,pUV.x)):0.0);',
+              'float fold=0.72+0.22*cos(pUV.x*115.0+seed*11.0)+0.05*cos(pUV.x*230.0);',
+              'vec3 fabric=mix(vec3(0.19,0.175,0.15),vec3(0.46,0.43,0.37),fract(seed*7.3))*fold;',
+              'room=mix(room,fabric,curtain*0.95);',
+              'float fresnel=0.15+0.74*pow(1.0-clamp(abs(dot(N,V)),0.0,1.0),3.5);',
+              'vec3 col=mix(room*vec3(0.83,0.90,0.91),refl*vec3(0.82,0.91,0.97),fresnel);',
+              'col*=0.96+0.04*sin(pUV.y*3.14159);',
+              'gl_FragColor=vec4(col,1.0);',
+              '#include <tonemapping_fragment>',
+              '#include <colorspace_fragment>',
+              '}'
+            ].join('\n')
+          }),interior:standard(0x63574a,.92),curtain:standard(0xc7c0b0,.95),blind:standard(0x77766e,.95),dark:standard(0x292b2a,.92),roof:standard(0x595c59,.9)});
           const gltf=await new GLTFLoader().parseAsync(bytes(data['building.glb']),'');
           gltf.scene.updateMatrixWorld(true);
           const bbox=new T.Box3().setFromObject(gltf.scene);
@@ -226,16 +268,20 @@ jobs:
             g.applyMatrix4(o.matrixWorld);
             if(!g.attributes.normal)g.computeVertexNormals();
             const pos=g.attributes.position, norm=g.attributes.normal;
-            const uv=new Float32Array(pos.count*2);
-            const tile=key==='brick'?2:key==='stone'||key==='concrete'?2.3:2;
+            const uv=new Float32Array(pos.count*2),pane=new Float32Array(pos.count*2),seed=new Float32Array(pos.count);
+            g.computeBoundingBox();const bb=g.boundingBox,sz=bb.getSize(new T.Vector3());
+            const paneRandom=Math.abs(Math.sin(bb.min.x*47.213+bb.min.y*19.337+bb.min.z*37.911)*14378.545)%1;
+            const tile=key==='brick'?4:key==='stone'||key==='concrete'?2.3:2;
             for(let i=0;i<pos.count;i++){
               vec.fromBufferAttribute(pos,i);n.fromBufferAttribute(norm,i);
+              if(key==='glass'){const xx=sz.x>sz.z?(vec.x-bb.min.x)/Math.max(sz.x,.001):(vec.z-bb.min.z)/Math.max(sz.z,.001);pane[i*2]=xx;pane[i*2+1]=(vec.y-bb.min.y)/Math.max(sz.y,.001);seed[i]=paneRandom;}
               if(Math.abs(n.y)>.6){uv[i*2]=vec.x/tile;uv[i*2+1]=vec.z/tile;}
               else if(Math.abs(n.x)>.6){uv[i*2]=vec.z/tile;uv[i*2+1]=vec.y/tile;}
               else{uv[i*2]=vec.x/tile;uv[i*2+1]=vec.y/tile;}
             }
             for(const a of Object.keys(g.attributes))if(!['position','normal'].includes(a))g.deleteAttribute(a);
             g.setAttribute('uv',new T.BufferAttribute(uv,2));
+            if(key==='glass'){g.setAttribute('paneUV',new T.BufferAttribute(pane,2));g.setAttribute('paneSeed',new T.BufferAttribute(seed,1));}
             (buckets[key]??=[]).push(g);
           });
           for(const [key,geos] of Object.entries(buckets)){
@@ -246,12 +292,13 @@ jobs:
             geos.forEach(g=>g.dispose());
           }
           scene.add(group);
-          const ground=new T.Mesh(new T.PlaneGeometry(100,100),materials.paving);
-          ground.geometry.attributes.uv.array.forEach((v,i,a)=>a[i]=v*50);
+          const ground=new T.Mesh(new T.PlaneGeometry(180,180),new T.MeshStandardMaterial({color:0xa5a39e,roughness:.94}));
+          ground.geometry.attributes.uv.array.forEach((v,i,a)=>a[i]=v*90);
           ground.rotation.x=-Math.PI/2;ground.position.y=bbox.min.y-.02;ground.receiveShadow=true;scene.add(ground);
+          const pathMesh=new T.Mesh(new T.PlaneGeometry(24,17),materials.paving);pathMesh.geometry.attributes.uv.array.forEach((v,i,a)=>a[i]=v*(i%2?8.5:12));pathMesh.rotation.x=-Math.PI/2;pathMesh.position.y=bbox.min.y-.01;pathMesh.receiveShadow=true;scene.add(pathMesh);
           const center=bbox.getCenter(new T.Vector3());
           controls.target.copy(center);controls.target.y-=1.0;
-          const views={street:[23,7.0,31],detail:[-5,6.2,13],rear:[-23,9,-29]};
+          const views={street:[22,5.4,32],detail:[-5,6.2,13],rear:[-23,9,-29]};
           function render(){renderer.render(scene,cam);}
           function setView(name){const v=views[name];cam.position.set(v[0],v[1],v[2]);controls.target.set(0,name==='detail'?6.4:7.7,0);controls.update();render();}
           controls.addEventListener('change',render);
