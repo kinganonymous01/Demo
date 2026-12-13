@@ -1,0 +1,49 @@
+name: Sculta Linux sandbox smoke test
+on:
+  push:
+    branches: [sculta-sandbox-smoke-test]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate and validate geometry
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          uname -a | tee out/environment.txt
+          node --version | tee -a out/environment.txt
+          npx --yes sculta-3d@0.4.6 spec > out/spec.txt
+          printf 'part = box(4, 2, 0.4) | cut(cyl(0.5, 1))\n' > out/test.sculta
+          npx --yes sculta-3d@0.4.6 eval --strict --out out/test.glb --render out/test.png out/test.sculta | tee out/validation.txt
+          test -s out/test.glb
+          test -s out/test.png
+      - name: Check photographic material download
+        shell: bash
+        run: |
+          python - <<'PY'
+          import urllib.request, json, pathlib
+          p = pathlib.Path('out')
+          with urllib.request.urlopen('https://api.polyhaven.com/files/brick_wall_001', timeout=20) as response:
+              files = json.load(response)
+          item = files['diff']['1k']['jpg']
+          url = item['url']
+          with urllib.request.urlopen(url, timeout=30) as response:
+              data = response.read()
+          assert data[:2] == b'\xff\xd8'
+          (p/'brick_diffuse.jpg').write_bytes(data)
+          print('Downloaded photographic material:', len(data), 'bytes')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sculta-smoke-test
+          path: out/
+          retention-days: 3
