@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/setup-node@v4
@@ -69,7 +69,7 @@ jobs:
           def window(face,u,z,w,h,balcony=False,entry=False):
               # window sits behind 0.26 m deep masonry reveal
               d=.29; a=.065
-              side(face,u,d+.04,z,w+.05,.08,h+.05,'dark')
+              side(face,u,d+.79,z,w+.05,.08,h+.05,'dark')
               # actual dark backdrop, partly drawn curtains, shallow depth
               side(face,u,d+.67,z,w-.12,.08,h-.12,'interior')
               variant=rng.randrange(5)
@@ -211,7 +211,7 @@ jobs:
           }
           materials.concrete=materials.stone.clone();
           const standard=(color,roughness,metalness=0)=>new T.MeshStandardMaterial({color,roughness,metalness});
-          Object.assign(materials,{metal:standard(0x323534,.37,.68),glass:new T.MeshStandardMaterial({color:0x80969c,metalness:.55,roughness:.08,transparent:true,opacity:.47,depthWrite:false,envMapIntensity:1.4}),interior:standard(0x63574a,.92),curtain:standard(0xc7c0b0,.95),blind:standard(0x77766e,.95),dark:standard(0x292b2a,.92),roof:standard(0x595c59,.9)});
+          Object.assign(materials,{metal:standard(0x323534,.37,.68),glass:new T.MeshStandardMaterial({color:0x80969c,metalness:.35,roughness:.12,transparent:true,opacity:.32,depthWrite:false,envMapIntensity:1.4}),interior:standard(0x63574a,.92),curtain:standard(0xc7c0b0,.95),blind:standard(0x77766e,.95),dark:standard(0x292b2a,.92),roof:standard(0x595c59,.9)});
           const gltf=await new GLTFLoader().parseAsync(bytes(data['building.glb']),'');
           gltf.scene.updateMatrixWorld(true);
           const bbox=new T.Box3().setFromObject(gltf.scene);
@@ -251,7 +251,7 @@ jobs:
           ground.rotation.x=-Math.PI/2;ground.position.y=bbox.min.y-.02;ground.receiveShadow=true;scene.add(ground);
           const center=bbox.getCenter(new T.Vector3());
           controls.target.copy(center);controls.target.y-=1.0;
-          const views={street:[27,9,34],detail:[-5,7,17],rear:[-26,10,-32]};
+          const views={street:[23,7.0,31],detail:[-5,6.2,13],rear:[-23,9,-29]};
           function render(){renderer.render(scene,cam);}
           function setView(name){const v=views[name];cam.position.set(v[0],v[1],v[2]);controls.target.set(0,name==='detail'?6.4:7.7,0);controls.update();render();}
           controls.addEventListener('change',render);
@@ -282,7 +282,7 @@ jobs:
           (async()=>{
             const browser=await chromium.launch({headless:true,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
             const page=await browser.newPage({viewport:{width:1440,height:1000}});
-            const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')console.log(m.text())});
+            const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.log('PAGE ERROR',e.message)});page.on('console',m=>{if(m.type()==='error')console.log(m.text())});
             await page.goto('file://'+process.cwd()+'/out/viewer.html');
             await page.waitForFunction(()=>window.ready===true,{},{timeout:60000});
             for(const name of ['street','detail','rear']){
