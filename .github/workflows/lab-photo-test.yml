@@ -1,0 +1,37 @@
+name: Bangkok photo façade verification
+on:
+  push:
+    branches: [bangkok-realism-lab]
+    paths: ['bangkok/lab-photo-*','.github/workflows/lab-photo-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: realism-lab-evidence
+          run-id: 49321066082
+          github-token: ${{ github.token }}
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          name: photographic-source-audit
+          run-id: 49321629688
+          github-token: ${{ github.token }}
+          path: photos
+      - run: pip install pillow && python bangkok/lab-photo-build.py
+      - run: npm install playwright && npx playwright install chromium
+      - run: |
+          python -m http.server 8000 --directory out > /tmp/lab-server.log 2>&1 &
+          node bangkok/lab-photo-test.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: photo-lab-evidence
+          path: out/
