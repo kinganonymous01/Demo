@@ -1,0 +1,60 @@
+name: Bangkok realism source data
+on:
+  push:
+    branches: [bangkok-realism-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - name: Prepare renderer and open geographic data
+        run: |
+          mkdir -p out
+          npm install --no-save three@0.179.1 esbuild
+          cat > entry.js <<'JS'
+          export * from 'three';
+          export { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+          export { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+          JS
+          npx esbuild entry.js --bundle --minify --format=esm --outfile=out/renderer.js
+          cp node_modules/three/LICENSE out/three-LICENSE.txt
+          python -m pip install osmium overturemaps
+          timeout 140 overturemaps download --bbox=100.525,13.716,100.537,13.728 -f geojson --type=building -o out/overture.geojson || echo 'Overture request did not complete'
+          timeout 140 overturemaps download --bbox=100.525,13.716,100.537,13.728 -f geojson --type=building_part -o out/overture-parts.geojson || echo 'Overture parts request did not complete'
+      - name: Extract real street and land geometry
+        run: |
+          curl -fL --max-time 120 https://download.bbbike.org/osm/bbbike/Bangkok/Bangkok.osm.pbf -o /tmp/Bangkok.osm.pbf
+          python <<'PY'
+          import osmium, json
+          class H(osmium.SimpleHandler):
+              def __init__(self): super().__init__(); self.roads=[]; self.areas=[]; self.trees=[]; self.factory=osmium.geom.GeoJSONFactory()
+              def node(self,n):
+                  if n.tags.get('natural')=='tree' and 100.525<n.location.lon<100.537 and 13.716<n.location.lat<13.728: self.trees.append([n.location.lon,n.location.lat])
+              def way(self,w):
+                  kind=w.tags.get('highway')
+                  if not kind: return
+                  try:
+                      p=[[n.lon,n.lat] for n in w.nodes]
+                      if not any(100.525<x<100.537 and 13.716<y<13.728 for x,y in p): return
+                      self.roads.append({'kind':kind,'lanes':w.tags.get('lanes'),'coords':p})
+                  except: pass
+              def area(self,a):
+                  kind=a.tags.get('leisure') or a.tags.get('natural') or a.tags.get('landuse')
+                  if kind not in ['park','garden','grass','wood','water','forest','recreation_ground','grassland']: return
+                  try:
+                      polys=json.loads(self.factory.create_multipolygon(a))['coordinates']
+                      for p in polys:
+                          if any(100.525<x<100.537 and 13.716<y<13.728 for x,y in p[0]): self.areas.append({'kind':kind,'rings':p})
+                  except: pass
+          h=H();h.apply_file('/tmp/Bangkok.osm.pbf',locations=True,idx='flex_mem')
+          json.dump({'roads':h.roads,'areas':h.areas,'trees':h.trees},open('out/streets.json','w'))
+          print('OSM roads, areas, trees:',len(h.roads),len(h.areas),len(h.trees))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: realism-inputs
+          path: out/
