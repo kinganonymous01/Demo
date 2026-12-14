@@ -2,6 +2,7 @@ name: Bangkok mesh browser test
 on:
   push:
     branches: [bangkok-3d]
+    paths: ['bangkok/index.html']
   workflow_dispatch:
 permissions:
   contents: read

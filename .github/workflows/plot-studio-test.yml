@@ -1,0 +1,70 @@
+name: Plot Studio end-to-end
+on:
+  push:
+    branches: [bangkok-3d]
+    paths: ['bangkok/plot-studio.html', '.github/workflows/plot-studio-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Test live data, UI and mesh rendering
+        run: |
+          mkdir -p evidence
+          python3 -m http.server 8000 >/tmp/plot-server.log 2>&1 &
+          node <<'JS'
+          const {chromium}=require('playwright');
+          const fs=require('fs');
+          (async()=>{
+            const browser=await chromium.launch({headless:true,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox']});
+            const page=await browser.newPage({viewport:{width:1440,height:900}});
+            const errors=[],checks=[];
+            page.on('pageerror',e=>{errors.push(e.message);console.log('PAGE ERROR',e.message)});
+            page.on('console',m=>{if(m.type()==='error'||m.type()==='warning'||m.type()==='log')console.log(m.type(),m.text().slice(0,450));});
+            page.on('response',r=>{if(r.status()>=400)console.log('HTTP',r.status(),r.url().slice(0,220));});
+            const stats=()=>page.evaluate(()=>window.studio?.stats());
+            const check=(name,ok,details)=>{checks.push({name,ok,details});console.log('CHECK',name,ok,JSON.stringify(details||{}));};
+            const shot=async(name)=>{await page.screenshot({path:'evidence/'+name+'.png',timeout:60000});};
+            const wait=ms=>page.waitForTimeout(ms);
+            try{
+              await page.goto('http://127.0.0.1:8000/bangkok/plot-studio.html',{waitUntil:'domcontentloaded',timeout:90000});
+              await page.waitForFunction(()=>window.studio,{},{timeout:90000});
+              await page.waitForFunction(()=>window.studio.stats().white>0,{},{timeout:40000}).catch(()=>{});
+              let s=await stats();check('white buildings and no photomesh initially',s.white>0&&s.slots.every(x=>x.state==='Not requested'),s);
+              await wait(3000);await shot('01-white');
+              await page.click('#draw');await wait(700);
+              for(const p of [[680,415],[735,415],[735,470],[680,470]])await page.mouse.click(...p);
+              await page.click('#finish');s=await stats();check('draw plot by mouse',s.plot&&s.area>1,s);await shot('02-plot');
+              const sample=await page.evaluate(async()=>Array.from(new Uint8Array(await window.studio.sampleBlob().arrayBuffer())));
+              await page.locator('#file').setInputFiles({name:'test-building.glb',mimeType:'model/gltf-binary',buffer:Buffer.from(sample)});
+              await page.waitForFunction(()=>window.studio.stats().modelReady,{},{timeout:40000});
+              await page.waitForFunction(()=>!window.studio.stats().probeRunning&&['auto','design'].includes(window.studio.stats().mode),{},{timeout:100000});
+              await wait(5000);s=await stats();check('GLB upload and ready',s.modelReady,s);check('automatic Vricon selected and clipped',s.mode==='auto'&&s.active===0&&s.slots[0].clip&&s.slots[0].coverage.startsWith('Verified'),s);await shot('03-auto');
+              await page.locator('#heading').fill('45');await page.locator('#scale').fill('1.4');await page.locator('#offset').fill('5');await wait(1000);check('model adjustment stays ready',(await stats()).modelReady);await shot('04-adjusted');
+              await page.click('#inspect');await page.waitForFunction(()=>!window.studio.stats().probeRunning,{},{timeout:110000});s=await stats();check('coverage inspection all sources',s.slots.every(x=>x.coverage!=='Not checked'),s);await shot('05-inspect');
+              await page.click('#all');await page.waitForFunction(()=>window.studio.stats().slots.every(x=>!x.state.startsWith('Connecting'))&&document.querySelector('#source-2').checked,{},{timeout:110000}).catch(()=>{});await wait(7000);s=await stats();check('debug multiple datasets',s.mode==='debug'&&s.slots.filter(x=>x.show).length>=2,s);await shot('06-debug-all');
+              for(let i=0;i<3;i++){
+                await page.click('#none');await page.click('#extent-'+i);await page.waitForFunction(i=>!window.studio.stats().slots[i].state.startsWith('Connecting'),i,{timeout:35000}).catch(()=>{});
+                await wait(9000);s=await stats();check('source '+i+' independently connects',s.slots[i].state==='Connected',s.slots[i]);await shot('07-source-'+i);
+              }
+              await page.click('#clear');await page.evaluate(()=>{const a=window.studio;a.startDraw();for(const p of [[100.69,13.91],[100.6903,13.91],[100.6903,13.9103],[100.69,13.9103]])a.addPoint(p);a.finishDraw();});
+              await page.evaluate(async()=>{const a=window.studio;await a.placeModel(new File([a.sampleBlob()],'outside.glb',{type:'model/gltf-binary'}));});s=await stats();check('outside coverage falls back to white',s.mode==='design'&&s.active===-1&&s.modelReady,s);await shot('08-fallback');
+            }catch(e){console.log('TEST EXCEPTION',e.stack);checks.push({name:'test execution',ok:false,details:e.message});await shot('99-error').catch(()=>{});}
+            finally{fs.writeFileSync('evidence/results.json',JSON.stringify({checks,errors,final:await stats().catch(()=>null)},null,2));await browser.close();}
+            if(checks.some(c=>!c.ok)||errors.length)process.exitCode=1;
+          })().catch(e=>{console.error(e);process.exitCode=1;});
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plot-studio-evidence
+          path: evidence/
+          if-no-files-found: warn
