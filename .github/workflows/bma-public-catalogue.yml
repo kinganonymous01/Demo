@@ -1,0 +1,29 @@
+name: Check government public 3D catalogues
+on:
+  push:
+    branches: [bangkok-realism-lab]
+    paths: ['.github/workflows/bma-public-catalogue.yml']
+permissions:
+  contents: read
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          mkdir -p out
+          python - <<'PY'
+          import urllib.request,urllib.parse,json,concurrent.futures
+          portals=['https://bmagis.bangkok.go.th/portal','https://cpudgiportal.bangkok.go.th/portal']
+          qs=['type:"Scene Service"','type:"Web Scene"','typekeywords:IntegratedMesh','type:"3DTiles Service"']
+          def f(pair):
+              p,q=pair
+              try:
+                  u=p+'/sharing/rest/search?'+urllib.parse.urlencode({'q':q,'f':'json','num':100})
+                  with urllib.request.urlopen(u,timeout=15) as r:j=json.load(r)
+                  print('PORTAL',p,q,'total',j.get('total'),'error',j.get('error'))
+                  for x in j.get('results',[]):
+                      print('ITEM',json.dumps({k:x.get(k) for k in ['id','title','url','extent','typeKeywords','access','licenseInfo']},ensure_ascii=False)[:1400])
+              except Exception as e: print('ERROR',p,q,str(e))
+          with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:list(pool.map(f,[(p,q) for p in portals for q in qs]))
+          PY
