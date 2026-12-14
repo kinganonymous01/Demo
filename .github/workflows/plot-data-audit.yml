@@ -1,0 +1,55 @@
+name: Bangkok source audit and HTML package
+on:
+  push:
+    branches: [bangkok-3d]
+    paths: ['.github/workflows/plot-data-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check source and data metadata
+        run: |
+          mkdir -p audit
+          cp bangkok/plot-studio.html audit/plot-studio.html
+          python3 <<'PY'
+          import json, urllib.request, concurrent.futures, pathlib, re
+          html=pathlib.Path('bangkok/plot-studio.html').read_text()
+          code=re.search(r'<script type="module">(.*?)</script>',html,re.S).group(1)
+          pathlib.Path('/tmp/plot-studio.mjs').write_text(code)
+          sources={
+            'vricon':'https://tiles.arcgis.com/tiles/hjlmj6DTJ3YhmS5m/arcgis/rest/services/bangkokvricon_i3s/SceneServer',
+            'g1':'https://cpudgiportal.bangkok.go.th/arcgis/rest/services/Hosted/Thonburi_G1/SceneServer/layers/0',
+            'g2':'https://cpudgiportal.bangkok.go.th/arcgis/rest/services/Hosted/Thonburi_G2/SceneServer/layers/0',
+            'openfreemap':'https://tiles.openfreemap.org/planet'
+          }
+          def probe(item):
+            name,url=item
+            try:
+              with urllib.request.urlopen(url+('' if name=='openfreemap' else '?f=json'),timeout=25) as response:
+                data=json.load(response)
+              if name!='openfreemap' and 'layers' in data and data['layers']:
+                info=data['layers'][0]
+                if 'store' not in info:
+                  with urllib.request.urlopen(url+'/layers/'+str(info.get('id',0))+'?f=json',timeout=25) as response:
+                    info=json.load(response)
+              else: info=data
+              pathlib.Path('audit/'+name+'.json').write_text(json.dumps(info,indent=2))
+              summary={k:info.get(k) for k in ('name','layerType','fullExtent','extent','spatialReference','copyrightText','maxzoom','error') if k in info}
+              if 'store' in info: summary['store']={k:info['store'].get(k) for k in ('extent','version','profile')}
+              return name,summary
+            except Exception as e: return name,{'error':str(e)}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool: result=dict(pool.map(probe,sources.items()))
+          print(json.dumps(result,indent=2))
+          pathlib.Path('audit/summary.json').write_text(json.dumps(result,indent=2))
+          PY
+          node --check /tmp/plot-studio.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bangkok-plot-studio-html-and-audit
+          path: audit/
