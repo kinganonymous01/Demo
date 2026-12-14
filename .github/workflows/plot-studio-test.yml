@@ -34,7 +34,7 @@ jobs:
             const page=await browser.newPage({viewport:{width:1440,height:900}});
             const errors=[],checks=[];
             page.on('pageerror',e=>{errors.push(e.message);console.log('PAGE ERROR',e.message)});
-            page.on('console',m=>{if(m.type()==='error'||m.type()==='warning'||m.type()==='log')console.log(m.type(),m.text().slice(0,450));});
+            page.on('console',m=>{if(m.type()==='error'||m.type()==='warning'||m.type()==='log')console.log(m.type(),m.text().slice(0,450));if(m.text().includes('RENDER ERROR:'))errors.push(m.text());});
             page.on('response',r=>{if(r.status()>=400)console.log('HTTP',r.status(),r.url().slice(0,220));});
             const stats=()=>page.evaluate(()=>window.studio?.stats());
             const check=(name,ok,details)=>{checks.push({name,ok,details});console.log('CHECK',name,ok,JSON.stringify(details||{}));};
@@ -52,14 +52,14 @@ jobs:
               const sample=await page.evaluate(async()=>Array.from(new Uint8Array(await window.studio.sampleBlob().arrayBuffer())));
               await page.locator('#file').setInputFiles({name:'test-building.glb',mimeType:'model/gltf-binary',buffer:Buffer.from(sample)});
               await page.waitForFunction(()=>window.studio.stats().modelReady,{},{timeout:40000});
-              await page.waitForFunction(()=>!window.studio.stats().probeRunning&&['auto','design'].includes(window.studio.stats().mode),{},{timeout:100000});
-              await wait(5000);s=await stats();check('GLB upload and ready',s.modelReady,s);check('automatic Vricon selected and clipped',s.mode==='auto'&&s.active===0&&s.slots[0].clip&&s.slots[0].coverage.startsWith('Verified'),s);await shot('03-auto');
+              await page.waitForFunction(()=>!window.studio.stats().probeRunning&&/^(Selected |No verified |Context unavailable)/.test(document.querySelector('#status').textContent),{},{timeout:150000});
+              await wait(16000);s=await stats();check('GLB upload and ready',s.modelReady,s);check('automatic Vricon selected and clipped',s.mode==='auto'&&s.active===0&&s.slots[0].clip&&s.slots[0].coverage.startsWith('Verified')&&s.slots[0].loaded>=5,s);await shot('03-auto');
               await page.locator('#heading').fill('45');await page.locator('#scale').fill('1.4');await page.locator('#offset').fill('5');await wait(1000);check('model adjustment stays ready',(await stats()).modelReady);await shot('04-adjusted');
-              await page.click('#inspect');await page.waitForFunction(()=>!window.studio.stats().probeRunning,{},{timeout:110000});s=await stats();check('coverage inspection all sources',s.slots.every(x=>x.coverage!=='Not checked'),s);await shot('05-inspect');
-              await page.click('#all');await page.waitForFunction(()=>window.studio.stats().slots.every(x=>!x.state.startsWith('Connecting'))&&window.studio.stats().slots.every(x=>x.state==='Connected'||x.state.startsWith('Unavailable')),{},{timeout:110000}).catch(()=>{});await wait(7000);s=await stats();check('debug multi-selection and source status',s.mode==='debug'&&s.slots.every(x=>x.state==='Connected'||x.state.startsWith('Unavailable')),s);await shot('06-debug-all');
+              await page.click('#inspect');await page.waitForFunction(()=>!window.studio.stats().probeRunning,{},{timeout:150000});s=await stats();check('coverage inspection all sources',s.slots.every(x=>x.coverage!=='Not checked'),s);await shot('05-inspect');
+              await page.click('#all');await page.waitForFunction(()=>window.studio.stats().slots.every(x=>!x.state.startsWith('Connecting'))&&window.studio.stats().slots.every(x=>x.state==='Connected'||x.state.startsWith('Unavailable')),{},{timeout:110000}).catch(()=>{});await wait(7000);s=await stats();check('debug multi-selection and source status',s.mode==='debug'&&s.slots.every(x=>x.selected&&(x.state==='Connected'||x.state.startsWith('Unavailable'))),s);await shot('06-debug-all');
               for(let i=0;i<3;i++){
-                await page.click('#none');await page.click('#extent-'+i);await page.waitForFunction(i=>!window.studio.stats().slots[i].state.startsWith('Connecting'),i,{timeout:35000}).catch(()=>{});
-                await wait(9000);s=await stats();check('source '+i+' independent connection handling',s.slots[i].state==='Connected'||s.slots[i].state.startsWith('Unavailable'),s.slots[i]);console.log('LIVE SOURCE',i,JSON.stringify(s.slots[i]));await shot('07-source-'+i);
+                await page.click('#none');await page.locator('#source-'+i).check();await page.waitForFunction(i=>!window.studio.stats().slots[i].state.startsWith('Connecting'),i,{timeout:35000}).catch(()=>{});
+                await wait(i===0?10000:2000);s=await stats();check('source '+i+' independent connection handling',s.slots[i].state==='Connected'||s.slots[i].state.startsWith('Unavailable'),s.slots[i]);console.log('LIVE SOURCE',i,JSON.stringify(s.slots[i]));await shot('07-source-'+i);
               }
               await page.click('#clear');await page.evaluate(()=>{const a=window.studio;a.startDraw();for(const p of [[100.69,13.91],[100.6903,13.91],[100.6903,13.9103],[100.69,13.9103]])a.addPoint(p);a.finishDraw();});
               await page.evaluate(async()=>{const a=window.studio;await a.placeModel(new File([a.sampleBlob()],'outside.glb',{type:'model/gltf-binary'}));});s=await stats();check('outside coverage falls back to white',s.mode==='design'&&s.active===-1&&s.modelReady,s);await shot('08-fallback');
