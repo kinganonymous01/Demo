@@ -1,0 +1,49 @@
+name: Verify Samyan drone photomesh
+on:
+  push:
+    branches: [bangkok-realism-lab]
+    paths: ['bangkok/samyan-photomesh.html','.github/workflows/samyan-render.yml']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect published source metadata
+        run: |
+          mkdir -p out
+          python - <<'PY'
+          import urllib.request,json,concurrent.futures,re
+          urls={'root':'https://mapdemo.longdo.com/3dtiles/pmcu-agi-ground.json','others':'https://mapdemo.longdo.com/3dtiles/index-others.html','simple':'https://mapdemo.longdo.com/3dtiles/simple.html','catalog':'https://catalog.citydata.in.th/api/3/action/package_show?id=map-3d-of-samyan-smarty-city','cloud':'https://catalog.citydata.in.th/api/3/action/package_show?id=cu-point-cloud'}
+          def f(item):
+              k,u=item
+              try:
+                  with urllib.request.urlopen(u,timeout=15) as r: s=r.read(1500000).decode('utf8','replace'); print(k,'HTTP',r.status,'CORS',r.headers.get('Access-Control-Allow-Origin'))
+                  open('out/'+k+'.txt','w').write(s)
+                  if k in ['root','catalog','cloud']:
+                      j=json.loads(s)
+                      if k=='root':print('ROOT',json.dumps(j)[:2500])
+                      else:print(k,'RESOURCES',json.dumps(j.get('result',{}).get('resources',[]))[:4000])
+                  else:
+                      for l in s.splitlines():
+                          if 'url:' in l or 'tileset' in l or '.json' in l: print(k,l[:800])
+              except Exception as e: print(k,'ERROR',str(e))
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as p:list(p.map(f,urls.items()))
+          PY
+      - name: Browser evaluation
+        run: |
+          npm install --no-save playwright
+          npx playwright install chromium
+          cp bangkok/samyan-photomesh.html out/
+          python -m http.server 8000 --directory out >/tmp/samyan.log 2>&1 &
+          node <<'JS'
+          const {chromium}=require('playwright'),fs=require('fs');
+          (async()=>{const browser=await chromium.launch({headless:true,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox']});const p=await browser.newPage({viewport:{width:1280,height:800}});let errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>{if(m.type()==='error')console.log('BROWSER',m.text().slice(0,300));});try{await p.goto('http://127.0.0.1:8000/samyan-photomesh.html',{waitUntil:'domcontentloaded',timeout:60000});await p.waitForFunction(()=>window.state?.ready||window.state?.error,{},{timeout:60000});await p.waitForFunction(()=>window.state?.loaded>5||window.state?.error,{},{timeout:45000}).catch(()=>{});await p.waitForTimeout(7000);await p.screenshot({path:'out/overview.png',timeout:60000});await p.click('#close');await p.waitForTimeout(15000);await p.screenshot({path:'out/close.png',timeout:60000});await p.click('#south');await p.waitForTimeout(12000);await p.screenshot({path:'out/south.png',timeout:60000});}catch(e){errs.push(e.message);await p.screenshot({path:'out/error.png'}).catch(()=>{});}const stats=await p.evaluate(()=>window.state||{});console.log('RESULT',JSON.stringify({stats,errs}));fs.writeFileSync('out/results.json',JSON.stringify({stats,errs},null,2));await browser.close();if(!stats.loaded||errs.length)process.exitCode=1;})().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: samyan-render-evidence
+          path: out/
