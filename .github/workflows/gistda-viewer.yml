@@ -1,0 +1,42 @@
+name: GISTDA Bangkok viewer test
+on:
+  push:
+    branches: [bangkok-realism-lab]
+    paths: ['bangkok/gistda-viewer.html','.github/workflows/gistda-viewer.yml','bangkok/gistda-test.cjs']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve official published resources
+        run: |
+          mkdir -p out
+          python - <<'PY'
+          import json,urllib.request,urllib.parse,pathlib,concurrent.futures
+          req=urllib.request.Request('https://opendata.gistda.or.th/api/3/action/package_show?id=gistda-3d-tiles',headers={'User-Agent':'Mozilla/5.0'})
+          with urllib.request.urlopen(req,timeout=25) as r:j=json.load(r)
+          urls=[x['url'] for x in j['result']['resources'] if x.get('format')=='3D Tiles']
+          assert len(urls)==2
+          assert all(urllib.parse.urlparse(u).hostname=='api-gateway.gistda.or.th' for u in urls)
+          assert 'thailand-lod/' in urls[0] and 'khon-kaen-lod2/' in urls[1]
+          p=pathlib.Path('out'); p.joinpath('gistda-bangkok.html').write_text(pathlib.Path('bangkok/gistda-viewer.html').read_text().replace('__CATALOG_URLS__',json.dumps(urls)))
+          def f(item):
+              i,u=item
+              try:
+                  req=urllib.request.Request(u,headers={'Origin':'http://localhost:8000','User-Agent':'Mozilla/5.0'})
+                  with urllib.request.urlopen(req,timeout=25) as r: m=json.load(r); print('ROOT',i,'HTTP',r.status,'CORS',r.headers.get('Access-Control-Allow-Origin'),'valid',bool(m.get('root')),'asset',m.get('asset'),'bounds',m.get('root',{}).get('boundingVolume'))
+              except Exception as e:print('ROOT',i,'ERROR',str(e))
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as e:list(e.map(f,enumerate(urls)))
+          PY
+      - run: npm install --no-save playwright && npx playwright install chromium
+      - run: |
+          python -m http.server 8000 --directory out >/tmp/gistda.log 2>&1 &
+          node bangkok/gistda-test.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gistda-viewer-evidence
+          path: out/
