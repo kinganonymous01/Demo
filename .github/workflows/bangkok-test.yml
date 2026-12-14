@@ -34,12 +34,12 @@ jobs:
             for(let i=0;i<3;i++){
               if(i){await page.selectOption('#source',String(i));await page.click('#load',{timeout:60000});}
               await page.waitForFunction(()=>window.meshStats?.loaded>0||document.querySelector('#status').textContent.startsWith('Dataset failed'),{},{timeout:45000}).catch(()=>{});
-              await page.waitForTimeout(9000);
+              await page.waitForTimeout(22000);
               const stats=await page.evaluate(()=>({stats:window.meshStats,status:document.querySelector('#status').textContent}));
               console.log('RESULT',i,JSON.stringify(stats));
               fs.writeFileSync('evidence/source-'+i+'.json',JSON.stringify(stats,null,2));
               await page.screenshot({path:'evidence/source-'+i+'.png'});
-              if(stats.stats?.loaded>0){success=true;break;}
+              if(stats.stats?.loaded>0){success=true; if(i===0){for(const [j,place] of [[0,[100.534,13.744,650,35,-40]],[1,[100.531,13.722,1100,30,-45]]]){await page.evaluate(p=>window.viewAt(...p),place);await page.waitForTimeout(18000);await page.screenshot({path:'evidence/close-'+j+'.png'});console.log('CLOSE',j,await page.evaluate(()=>window.meshStats));}}break;}
             }
             await browser.close();
             if(!success)process.exitCode=1;
