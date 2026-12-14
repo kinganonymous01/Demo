@@ -1,0 +1,24 @@
+name: Verify official Samyan demo directly
+on:
+  push:
+    branches: [bangkok-realism-lab]
+    paths: ['.github/workflows/samyan-official-viewer.yml']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: npm install --no-save playwright && npx playwright install chromium
+      - run: |
+          mkdir -p out
+          node <<'JS'
+          const {chromium}=require('playwright'),fs=require('fs');
+          (async()=>{const b=await chromium.launch({headless:true,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox']});const p=await b.newPage({viewport:{width:1280,height:800}});let successes=0,failures=0,errors=[];p.on('response',r=>{if(/pmcu-agi\//.test(r.url())&&/\.b3dm|\.glb|\.json/.test(r.url())){if(r.ok())successes++;else failures++;}});p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(m.type()==='error')console.log('BROWSER',m.text().slice(0,400));});try{await p.goto('https://mapdemo.longdo.com/3dtiles/',{waitUntil:'domcontentloaded',timeout:65000});await p.waitForTimeout(18000);await p.screenshot({path:'out/official-overview.png',timeout:45000});await p.mouse.move(640,400);await p.mouse.wheel(0,-450);await p.waitForTimeout(14000);await p.screenshot({path:'out/official-close.png',timeout:45000});}catch(e){errors.push(e.message);await p.screenshot({path:'out/error.png'}).catch(()=>{});}console.log('RESULT',JSON.stringify({successes,failures,errors,url:p.url()}));fs.writeFileSync('out/results.json',JSON.stringify({successes,failures,errors,url:p.url()},null,2));await b.close();if(successes<3)process.exitCode=1;})().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: samyan-official-viewer-evidence
+          path: out/
