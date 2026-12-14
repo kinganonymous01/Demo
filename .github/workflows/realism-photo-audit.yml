@@ -9,7 +9,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 7
     steps:
       - name: Probe public documented APIs
         run: |
@@ -21,7 +21,7 @@ jobs:
             'kartaview_360': 'https://api.kartaview.org/2.0/photo/?lat=13.722&lng=100.531&radius=500&zoomLevel=18&projection=SPHERE&itemsPerPage=15',
             'kartaview_lidar':'https://3d.kartaview.org/api/lidar-data/nearby?lat=13.722&lng=100.531&radius=500',
             'bma_footprints':'https://services7.arcgis.com/8GmR089jYH7AMqsf/ArcGIS/rest/services/BMA_building_footprint/FeatureServer?f=json',
-            'bma_layer':'https://services7.arcgis.com/8GmR089jYH7AMqsf/ArcGIS/rest/services/BMA_building_footprint/FeatureServer/0?f=json'
+            'bma_layer':'https://services7.arcgis.com/8GmR089jYH7AMqsf/ArcGIS/rest/services/BMA_building_footprint/FeatureServer/2?f=json'
           }
           def probe(item):
               key,url=item
@@ -36,6 +36,30 @@ jobs:
                       print(key,'fields',[(f['name'],f.get('alias')) for f in j.get('fields',[])], 'layers',j.get('layers'),'error',j.get('error'))
               except Exception as e:print(key,'ERROR',str(e))
           with concurrent.futures.ThreadPoolExecutor(max_workers=3) as p:list(p.map(probe,targets.items()))
+          PY
+      - name: Download small public imagery sample for visual inspection
+        run: |
+          python <<'PY'
+          import json, pathlib, urllib.request
+          p=pathlib.Path('out')
+          sources=[]
+          for f in ['kartaview_360.json','kartaview_photos.json']:
+              if (p/f).exists():sources += json.loads((p/f).read_text())['result']['data']
+          ids=['1329104205','1329104217','1329104213','1329103801','362358545','1014900570','1324206601']
+          meta=[]
+          for id in ids:
+              a=next((x for x in sources if x.get('id')==id),None)
+              if not a:continue
+              for key in ['fileurlProc','imageProcUrl']:
+                  try:
+                      req=urllib.request.Request(a[key],headers={'User-Agent':'Plot Studio research / CC-BY-SA imagery'})
+                      with urllib.request.urlopen(req,timeout=22) as r:data=r.read(12000000)
+                      if len(data)<10000:continue
+                      (p/(id+'.jpg')).write_bytes(data)
+                      meta.append({k:a.get(k) for k in ['id','lat','lng','heading','projection','projectionYaw','fieldOfView','width','height','shotDate','sequenceId','sequenceIndex','user']})
+                      print('PHOTO',id,len(data));break
+                  except Exception as e:print('PHOTO',id,key,str(e))
+          (p/'photo-manifest.json').write_text(json.dumps(meta,indent=2))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
