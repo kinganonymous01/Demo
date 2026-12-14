@@ -1,0 +1,13 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bangkok real mesh evaluation</title><link rel="stylesheet" href="https://js.arcgis.com/4.32/esri/themes/light/main.css"><script src="https://js.arcgis.com/4.32/"></script><style>html,body,#view{margin:0;height:100%;width:100%;background:#d5e3ec}aside{position:absolute;top:12px;left:55px;background:white;padding:15px;border-radius:8px;max-width:280px;font:14px system-ui;box-shadow:0 3px 15px #0003}button{padding:8px;margin:3px}small{display:block;margin-top:10px}</style></head><body><div id="view"></div><aside><b>Bangkok · real captured geometry</b><p>One9Five site mesh, Bentley ContextCapture</p><button id="near">Close view</button><button id="home">Overview</button><div id="status">Loading native I3S renderer…</div><small>Public evaluation service; reuse license not verified. Not citywide.</small></aside><script>
+require(["esri/Map","esri/views/SceneView","esri/layers/IntegratedMeshLayer","esri/geometry/Point","esri/Camera"],(Map,SceneView,IntegratedMeshLayer,Point,Camera)=>{
+const status=document.getElementById("status"),url="https://tiles-ap1.arcgis.com/0muVxdtgxSmTME3d/arcgis/rest/services/One9Five/SceneServer/layers/0";
+const layer=new IntegratedMeshLayer({url});
+const map=new Map({layers:[layer]});
+const view=new SceneView({container:"view",map,viewingMode:"local",spatialReference:{wkid:32647},environment:{background:{type:"color",color:[195,215,230,1]},starsEnabled:false,atmosphereEnabled:false},camera:{position:{x:669860,y:1521090,z:360,spatialReference:{wkid:32647}},heading:315,tilt:60}});
+window.testState={ready:false,loaded:false,errors:[]};
+window.testView=view;window.meshLayer=layer;
+const go=(near)=>view.goTo(new Camera({position:new Point({x:near?669720:669860,y:near?1521250:1521090,z:near?155:360,spatialReference:{wkid:32647}}),heading:near?302:315,tilt:near?77:60}),{animate:false});
+document.getElementById("near").onclick=()=>go(true);document.getElementById("home").onclick=()=>go(false);
+view.when(async()=>{window.testState.ready=true;try{await layer.load();const lv=await view.whenLayerView(layer);window.testState.loaded=true;window.layerView=lv;status.textContent="Mesh service loaded";await go(false);}catch(e){status.textContent=e.message;window.testState.errors.push(e.message);}},e=>{status.textContent=e.message;window.testState.errors.push(e.message)});
+});
+</script></body></html>
