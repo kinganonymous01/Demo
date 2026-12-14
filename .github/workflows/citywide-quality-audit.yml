@@ -1,0 +1,40 @@
+name: Bangkok citywide high-detail source verification
+on:
+  push:
+    branches: [bangkok-realism-lab]
+    paths: ['.github/workflows/citywide-quality-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: |
+          mkdir -p out
+          python - <<'PY'
+          import urllib.request,urllib.parse,concurrent.futures,json
+          req=urllib.request.Request('https://opendata.gistda.or.th/api/3/action/package_show?id=gistda-3d-tiles',headers={'User-Agent':'Mozilla/5.0'})
+          with urllib.request.urlopen(req,timeout=25) as r: cat=json.load(r)
+          urls=[x['url'] for x in cat['result']['resources'] if x.get('format')=='3D Tiles']
+          # Use only the explicitly published catalogue credentials for their listed resource.
+          # Other documented routes checked anonymously, not by reusing credentials for unrelated resources.
+          probes={'catalogue_national':urls[0],'catalogue_lod2':urls[1],
+          'documented_national_lod2':'https://api-gateway.gistda.or.th/api/2.0/resources/3d-tiles/thailand-lod2/tileset.json',
+          'documented_national_lod1_anonymous':'https://api-gateway.gistda.or.th/api/2.0/resources/3d-tiles/thailand-lod/tileset.json'}
+          def run(item):
+              k,u=item
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(u,headers={'Origin':'http://localhost:8000','User-Agent':'Mozilla/5.0'}),timeout=20) as r:
+                      j=json.load(r); a={'status':r.status,'asset':j.get('asset'),'validTileset':bool(j.get('root')),'bounds':j.get('root',{}).get('boundingVolume'),'cors':r.headers.get('Access-Control-Allow-Origin')}
+              except urllib.error.HTTPError as e:a={'status':e.code,'message':e.reason}
+              except Exception as e:a={'message':type(e).__name__}
+              print('DATA',k,json.dumps(a));return k,a
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as p:results=dict(p.map(run,probes.items()))
+          json.dump(results,open('out/source-status.json','w'),indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: citywide-quality-audit
+          path: out/
