@@ -1,0 +1,53 @@
+name: Bangkok mesh browser test
+on:
+  push:
+    branches: [bangkok-3d]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install browser
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Test source endpoints and render
+        run: |
+          mkdir -p evidence
+          python3 -m http.server 8000 > /tmp/http.log 2>&1 &
+          node <<'JS'
+          const {chromium}=require('playwright');
+          const fs=require('fs');
+          (async()=>{
+            const browser=await chromium.launch({headless:true,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox']});
+            const page=await browser.newPage({viewport:{width:1440,height:900}});
+            page.on('console',m=>console.log(m.type(),m.text()));
+            page.on('pageerror',e=>console.log('PAGE ERROR',e.message));
+            page.on('requestfailed',r=>console.log('REQUEST FAILED',r.url(),r.failure()?.errorText));
+            page.on('response',r=>{if(r.status()>=400) console.log('HTTP',r.status(),r.url())});
+            await page.goto('http://127.0.0.1:8000/bangkok/',{waitUntil:'domcontentloaded',timeout:60000});
+            let success=false;
+            for(let i=0;i<3;i++){
+              if(i){await page.selectOption('#source',String(i));await page.click('#load',{timeout:60000});}
+              await page.waitForFunction(()=>window.meshStats?.loaded>0||document.querySelector('#status').textContent.startsWith('Dataset failed'),{},{timeout:45000}).catch(()=>{});
+              await page.waitForTimeout(9000);
+              const stats=await page.evaluate(()=>({stats:window.meshStats,status:document.querySelector('#status').textContent}));
+              console.log('RESULT',i,JSON.stringify(stats));
+              fs.writeFileSync('evidence/source-'+i+'.json',JSON.stringify(stats,null,2));
+              await page.screenshot({path:'evidence/source-'+i+'.png'});
+              if(stats.stats?.loaded>0){success=true;break;}
+            }
+            await browser.close();
+            if(!success)process.exitCode=1;
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bangkok-browser-evidence
+          path: evidence/
+          if-no-files-found: warn
