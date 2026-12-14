@@ -1,0 +1,24 @@
+name: Verify alternative Bangkok 3D datasets
+on:
+  push:
+    branches: [bangkok-realism-lab]
+    paths: ['bangkok/bangkok-alternatives.html','.github/workflows/bangkok-alternatives.yml','bangkok/alternatives-test.cjs']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --no-save playwright && npx playwright install chromium
+      - run: |
+          mkdir -p out
+          cp bangkok/bangkok-alternatives.html out/
+          python -m http.server 8000 --directory out >/tmp/alternatives.log 2>&1 &
+          node bangkok/alternatives-test.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bangkok-alternatives-evidence
+          path: out/
