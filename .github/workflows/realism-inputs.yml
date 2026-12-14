@@ -2,6 +2,7 @@ name: Bangkok realism source data
 on:
   push:
     branches: [bangkok-realism-lab]
+    paths: ['bangkok/realism-*']
   workflow_dispatch:
 permissions:
   contents: read
