@@ -1,0 +1,35 @@
+name: GISTDA official API discovery
+on:
+  push:
+    branches: [bangkok-realism-lab]
+    paths: ['.github/workflows/gistda-discovery.yml']
+permissions:
+  contents: read
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          mkdir -p out
+          python - <<'PY'
+          import urllib.request,json,re,concurrent.futures
+          urls={'services':'https://3d.gistda.or.th/services','home':'https://3d.gistda.or.th/','catalog':'https://opendata.gistda.or.th/api/3/action/package_show?id=gistda-3d-tiles','catalog2':'https://data.go.th/api/3/action/package_show?id=gistda-3d-tiles','resource':'https://opendata.gistda.or.th/dataset/gistda-3d-tiles/resource/0ce9c433-93a9-4d90-a86e-7077b0ca0237','gateway':'https://api-gateway.gistda.or.th/','app':'https://3d.gistda.or.th/app'}
+          def probe(a):
+              k,u=a
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'}),timeout=20) as r:s=r.read(3000000).decode('utf8','replace');print(k,'HTTP',r.status,r.url)
+                  open('out/'+k+'.txt','w').write(s)
+                  if k.startswith('catalog'):
+                      j=json.loads(s);print('RESOURCES',json.dumps([{a:x.get(a) for a in ['name','url','format','description']} for x in j.get('result',{}).get('resources',[])],ensure_ascii=False));print('LICENSE',j.get('result',{}).get('license_title'))
+                  else:
+                      for v in re.findall(r'(?:src|href)=["\x27]([^"\x27]+)["\x27]',s):
+                          if any(w in v.lower() for w in ['.js','api','swagger','tileset','openapi']):print(k,'LINK',v[:400])
+              except Exception as e:print(k,'ERROR',e)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=7) as p:list(p.map(probe,urls.items()))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gistda-discovery
+          path: out/
