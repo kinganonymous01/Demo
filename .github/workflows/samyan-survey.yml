@@ -1,0 +1,34 @@
+name: Investigate central Bangkok drone surveys
+on:
+  push:
+    branches: [bangkok-realism-lab]
+    paths: ['.github/workflows/samyan-survey.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          mkdir -p out
+          python - <<'PY'
+          import urllib.request, re, json, concurrent.futures
+          from urllib.parse import urljoin
+          urls={'longdo':'https://mapdemo.longdo.com/3dtiles/','transit':'https://transit.longdo.com/api/','samyan':'https://www.citydata.in.th/samyansmartcity/dashboard-public/','citydata':'https://www.samyansmartcity.com/en/city-data','gistda':'https://3d.gistda.or.th/services'}
+          def run(item):
+              k,u=item
+              try:
+                  req=urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'})
+                  with urllib.request.urlopen(req,timeout=20) as r: s=r.read(3000000).decode('utf8','replace')
+                  open('out/'+k+'.html','w').write(s)
+                  for line in s.splitlines():
+                      if re.search(r'tileset|\.b3dm|\.pnts|point.cloud|iframe|3dtiles|metashape|opendronemap|Map 3D|\.zip|\.las|\.laz|\.slpk',line,re.I): print(k,line[:1200])
+              except Exception as e:print(k,'ERROR',e)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as p:list(p.map(run,urls.items()))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: samyan-survey-discovery
+          path: out/
