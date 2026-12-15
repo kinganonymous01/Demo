@@ -1,0 +1,41 @@
+name: Download Sculta engine
+on:
+  push:
+    branches: [sculta-engine-download]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Download upstream source
+        run: |
+          mkdir -p out
+          git clone https://github.com/wrong-nebula/sculta.git /tmp/sculta
+          git -C /tmp/sculta tag -l > out/tags.txt
+          if git -C /tmp/sculta rev-parse --verify refs/tags/v0.4.6 >/dev/null 2>&1; then
+            git -C /tmp/sculta checkout v0.4.6
+          elif git -C /tmp/sculta rev-parse --verify refs/tags/0.4.6 >/dev/null 2>&1; then
+            git -C /tmp/sculta checkout 0.4.6
+          fi
+          git -C /tmp/sculta rev-parse HEAD > out/source-commit.txt
+          git -C /tmp/sculta archive --format=tar.gz --prefix=sculta/ -o "$PWD/out/sculta-source.tar.gz" HEAD
+      - name: Download npm engine and dependencies
+        run: |
+          npm pack sculta-3d@0.4.6 --pack-destination out
+          mkdir -p /tmp/sculta-offline
+          cd /tmp/sculta-offline
+          npm init -y
+          npm install --no-audit --no-fund sculta-3d@0.4.6
+          ./node_modules/.bin/sculta spec > spec.txt
+          tar -czf "$GITHUB_WORKSPACE/out/sculta-linux-offline.tar.gz" .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sculta-engine-download
+          path: out/
+          retention-days: 7
